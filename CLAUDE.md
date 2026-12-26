@@ -162,6 +162,6 @@ dotnet test tests/ShipmentService/ParcelTrack.ShipmentService.IntegrationTests
 
 ## Active Work
 
-Branch: `develop` (23 commits ahead of `main`). All five services are feature-complete; remaining work is CI, docs, and hardening — see `PROJECT_TRACKER.md`.
+Branch: `develop` (level with `origin/main`). All five services are built but **not working end to end**: the outbox publishes nothing to Kafka. Resume from the ordered "Fix plan" in `PROJECT_TRACKER.md` (bugs B1–B7, none started as of 2026-12-27).
 
 Build requires the **.NET 10 SDK** (10.0.400 installed); the solution file is `ParcelTrack.slnx`. Note: the Bash tool's environment resolves `dotnet` to SDK 8.0.415 and cannot parse `.slnx` — **run `dotnet build`/`dotnet test` through PowerShell**.
