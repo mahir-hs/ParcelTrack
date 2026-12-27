@@ -45,15 +45,9 @@ You want to see `shipment.created`, `shipment.status.changed`, and `carrier.stat
 > If `carrier.status.observed` is missing, your Kafka volume predates it:
 > `docker exec parceltrack-kafka kafka-topics --bootstrap-server localhost:9092 --create --topic carrier.status.observed --partitions 3 --replication-factor 1`
 
-## 3. Apply migrations
+## 3. Migrations
 
-```powershell
-dotnet ef database update `
-  --project src/Services/ShipmentService/ParcelTrack.ShipmentService.Infrastructure `
-  --startup-project src/Services/ShipmentService/ParcelTrack.ShipmentService.API
-```
-
-Tracking and Webhook workers migrate themselves on startup.
+Nothing to run: ShipmentService and the Tracking and Webhook workers migrate themselves on startup.
 
 ## 4. Run the services
 
@@ -198,8 +192,8 @@ Invoke-RestMethod -Uri "http://localhost:5068/v1/shipments/$($shipment.id)/event
 
 The interesting tests are the ones that *should* fail.
 
-**A courier claiming the impossible.** Create a second shipment and immediately tell
-ParcelTrack it was delivered — `Created → Delivered` is not a legal transition:
+**A courier that skips steps.** Polling can miss statuses, so a courier update may jump
+forward. Create a second shipment and immediately tell ParcelTrack it was delivered:
 
 ```powershell
 # ... create $tracking2 as in step 6, then:
@@ -208,10 +202,9 @@ Invoke-RestMethod -Uri 'http://localhost:5072/webhooks/pathao' -Method Post `
   -Body (@{ consignment_id = $tracking2; order_status = 'Delivered'; order_status_slug = 'Delivered' } | ConvertTo-Json)
 ```
 
-The webhook returns `Applied` (TrackingService accepted the observation), but ShipmentService
-logs `Ignoring impossible transition to Delivered` and the shipment stays `Created`. The
-courier does not get to overrule the state machine — **and the consumer stays alive**, which
-is the part that matters.
+The webhook returns `Applied` and the shipment becomes `Delivered`. The same jump through
+`PUT /v1/shipments/{id}/status` is still rejected: only courier updates may skip steps, and
+only forwards.
 
 **A repeated status.** Send `In_Transit` twice. The second returns `NoChange` and publishes
 nothing — this is what stops a buyer being emailed every 30 seconds by the poller.

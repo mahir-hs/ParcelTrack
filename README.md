@@ -97,7 +97,7 @@ flowchart TB
     style COURIER fill:#ea580c,color:#fff
 ```
 
-**The key idea:** the API never talks to Kafka. Handlers call `IEventProducer`, which writes a row to `outbox_messages` inside the same transaction as the business change. A background processor drains that table into Kafka. If the broker is unreachable, rows accumulate and retry — up to 5 attempts, after which they dead-letter rather than spin forever.
+**The key idea:** the API never talks to Kafka. Handlers call `IEventProducer`, which writes a row to `outbox_messages` inside the same transaction as the business change. A background processor drains that table into Kafka. If the broker is unreachable, rows wait and are retried until it returns. A message that fails for any other reason gets 5 attempts, then dead-letters rather than spin forever.
 
 ---
 
@@ -199,7 +199,7 @@ stateDiagram-v2
 
 | Service | Type | Port | Responsibility |
 |---|---|---|---|
-| **Gateway** | ASP.NET Core (YARP) | 8080 | Single entry point, routing, fixed-window rate limiting (100 req/min → 429) |
+| **Gateway** | ASP.NET Core (YARP) | 8080 | Single entry point, routing, fixed-window rate limiting (100 req/min per IP → 429) |
 | **ShipmentService** | Web API | 5068 | Shipment lifecycle, domain rules, outbox writes, public tracking lookup |
 | **TrackingService** | Worker + API | 5072 | Consumes both topics, appends to an immutable tracking log, **polls couriers for status**, receives courier webhook pushes |
 | **NotificationService** | Worker | — | Consumes status changes, emails the buyer via SMTP (MailKit) |
@@ -214,6 +214,10 @@ stateDiagram-v2
 | `carrier.status.observed` | 3 | TrackingService | ShipmentService |
 | `notification.failed` | 1 | Notification | *(dead letter)* |
 | `webhook.failed` | 1 | Webhook | *(dead letter)* |
+| `tracking.failed` | 1 | Tracking | *(dead letter)* |
+| `carrier.status.failed` | 1 | ShipmentService | *(dead letter)* |
+
+A consumer tries each message up to 5 times, then moves it to its dead-letter topic.
 
 ### Carrier integrations
 
@@ -315,15 +319,9 @@ Keycloak admin console: `http://localhost:8180`. The imported realm ships with c
 
 > **Note:** JWTs must carry a `tenantId` claim — the API rejects tokens without it. The realm's protocol mappers are already configured for this.
 
-### 4. Apply migrations
+### 4. Migrations
 
-```powershell
-dotnet ef database update `
-  --project src/Services/ShipmentService/ParcelTrack.ShipmentService.Infrastructure `
-  --startup-project src/Services/ShipmentService/ParcelTrack.ShipmentService.API
-```
-
-The Tracking and Webhook workers migrate themselves on startup.
+Nothing to do: ShipmentService and the Tracking and Webhook workers apply their migrations on startup.
 
 ---
 
@@ -510,6 +508,7 @@ src/
   Shared/
     ParcelTrack.Shared.Common/               # ApiErrorResponse, PagedResult<T>
     ParcelTrack.Shared.Contracts/            # Kafka topics + event records
+    ParcelTrack.Shared.Messaging/            # Kafka consumer loop: retry, then dead-letter
 tests/                                       # One suite per service
 Keycloak/parceltrack-realm.json              # Auto-imported realm
 docker-compose.yml                           # Profiles: messaging · auth · app
@@ -546,7 +545,7 @@ Two event types that look similar and are deliberately not:
 | Trustworthy? | No — may be impossible, stale, or repeated | Yes — passed the state machine |
 | Consumed by | ShipmentService | Tracking log, notifications, webhooks |
 
-A courier observation is not allowed to change a shipment directly. It goes through the same `UpdateShipmentStatusCommandHandler` an API call would, so the state machine, the delivery-attempt cap, and the outbox all apply — a courier claiming a brand-new parcel is `Delivered` is rejected exactly as a client would be.
+A courier observation is not allowed to change a shipment directly. It goes through the same `UpdateShipmentStatusCommandHandler` an API call would, so the state machine and the outbox both apply. The one difference: a courier update may skip forward over steps ParcelTrack never saw (`Created → Delivered`), because polling can miss them. Moving backwards, or out of a final state, is still rejected.
 
 Keeping the two apart is also what prevents a loop: if the poller published `shipment.status.changed` directly, ShipmentService would apply it and publish the same event again, forever.
 

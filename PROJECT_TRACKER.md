@@ -1,9 +1,9 @@
 # ParcelTrack — Project Tracker
 
-> Last updated: 2026-12-27 (code review of `develop` at `10eaf2f`)
-> Active branch: `develop` (level with `origin/main`)
+> Last updated: 2026-12-27
+> Active branch: `fix/outbox-and-idempotency-tenant` (to be merged into `develop`)
 >
-> **Status: NOT done.** B1 and B2 are fixed: shipment events now reach Kafka. **Resume at "Fix plan" below, step 2 (B3).**
+> **Status:** fix plan B1–B7 is code complete and tested; the full Docker stack is not yet proven end to end.
 
 ---
 
@@ -26,12 +26,13 @@ Client (tenant) → Gateway → ShipmentService API
 
 | Service / Layer | Status |
 |---|---|
-| ShipmentService (Domain + Application + Infrastructure + API) | ⚠️ Built — B5 |
-| NotificationService (Application + Worker) | ⚠️ Built — drops failures (B6) |
-| TrackingService (Domain + Application + Infrastructure + Worker) | ⚠️ Built — parcels can stick (B3) |
-| WebhookDispatchService (Worker + subscription API) | ⚠️ Built — drops failures (B6) |
-| Gateway (YARP + rate limiting + Serilog + OTel) | ⚠️ Built — B7 |
+| ShipmentService (Domain + Application + Infrastructure + API) | ✅ Built |
+| NotificationService (Application + Worker) | ✅ Built |
+| TrackingService (Domain + Application + Infrastructure + Worker) | ✅ Built |
+| WebhookDispatchService (Worker + subscription API) | ✅ Built |
+| Gateway (YARP + rate limiting + Serilog + OTel) | ✅ Built |
 | Shared.Contracts (Kafka topics + events) | ✅ Complete |
+| Shared.Messaging (Kafka consumer loop, dead-lettering) | ✅ Complete |
 | Shared.Common (ApiErrorResponse + PagedResult<T>) | ✅ Complete |
 
 ### Public surface
@@ -43,7 +44,7 @@ Client (tenant) → Gateway → ShipmentService API
 | `GET/POST/DELETE /v1/webhooks` | WebhookDispatchService |
 | `/health` | Gateway, ShipmentService, all workers |
 
-All three route groups are proxied through the YARP gateway (`shipment-cluster`, `webhook-cluster`); rate limiting = fixed window 100 req/min.
+All three route groups are proxied through the YARP gateway (`shipment-cluster`, `webhook-cluster`); rate limiting = fixed window, 100 req/min per IP.
 
 ---
 
@@ -56,8 +57,8 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 | Health checks — all services | ✅ Done |
 | Keycloak JWT auth | ✅ Active on ShipmentService + WebhookDispatchService (`[Authorize]`, `tenantId` claim) |
 | Multi-tenant query filter | ✅ Active (`HasQueryFilter` on `Shipment`) |
-| Rate limiting — Gateway | ⚠️ One limit shared by all callers; `/v1/track` has none (B7) |
-| Kafka end-to-end (Outbox → producer → 3 consumers) | ⚠️ Outbox → Kafka works; consumers not yet verified end to end (step 5) |
+| Rate limiting — Gateway | ✅ Per IP, including `/v1/track` |
+| Kafka end-to-end | ✅ Outbox → Kafka → ShipmentService consumer covered by an integration test; the three workers only by unit tests |
 | Redis idempotency (`X-Idempotency-Key` on shipment create) | ✅ Done — key scoped by tenant |
 | Outbox dead-lettering (`MaxAttempts = 5`) | ✅ Done |
 | Webhook HMAC signing + retry | ✅ Done |
@@ -68,7 +69,7 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 | Courier observations → authoritative shipment | ✅ Done — separate `carrier.status.observed` topic, validated through the state machine, rejections logged not thrown |
 | Tenant context outside an HTTP request | ✅ Done — `ITenantContextSetter`, scoped, set per Kafka message |
 | EF Core migrations | ✅ Shipment, Tracking, Webhook all have initial migrations |
-| Dockerfiles + compose `app` profile | ⚠️ 5 images build; the stack does not work together (B4, B7) |
+| Dockerfiles + compose `app` profile | ⚠️ Configuration fixed (B4, B7); full stack not yet run |
 
 ---
 
@@ -76,55 +77,39 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 
 | Project | Tests | Status |
 |---|---|---|
-| ShipmentService.UnitTests | 88 | ✅ Domain + all 5 handlers |
-| ShipmentService.IntegrationTests | 6 | ✅ Testcontainers + real Postgres, runs in CI, covers the outbox processor; the `TrackingControllerTests` are commented out |
+| ShipmentService.UnitTests | 92 | ✅ Domain + all 5 handlers |
+| ShipmentService.IntegrationTests | 15 | ✅ Testcontainers + real Postgres and Kafka, runs in CI |
 | NotificationService.UnitTests | 17 | ✅ Both handlers |
-| TrackingService.UnitTests | 109 | ✅ Domain, handlers, Pathao adapter + token provider + status mapper |
-| WebhookDispatchService.UnitTests | 35 | ✅ Domain + dispatch handler |
+| TrackingService.UnitTests | 110 | ✅ Domain, handlers, Pathao adapter + token provider + status mapper |
+| WebhookDispatchService.UnitTests | 58 | ✅ Domain, dispatch handler, URL guard, Kafka consumer loop |
 
-**Verified 2026-12-27:** solution builds with 0 errors; all 247 unit tests pass. Integration tests not run locally (Docker was off); last CI run on `develop` (2026-09-03) was green for unit, integration and Docker build jobs. After the B1/B2 fixes the ShipmentService unit (88) and integration (6) tests pass locally.
+**Verified 2026-12-27:** solution builds with 0 warnings; all 277 unit tests and 15 integration tests pass locally.
 
 ---
 
-## Fix plan (do in this order)
+## Fix plan — code complete
 
-Work on a new branch off `develop`. Each fix needs a test. "Confirmed" = reproduced by running the real code against a temporary PostgreSQL 18; "read" = found by reading the code.
+All on `fix/outbox-and-idempotency-tenant`.
 
-### 1. Critical
-- [x] **B1 — Outbox publishes nothing** (confirmed: 0 of 2 messages sent). `OutboxProcessor.cs:71` calls `BeginTransactionAsync` while `PersistenceExtensions.cs:25` sets `EnableRetryOnFailure`, so EF throws. Run the batch inside `Database.CreateExecutionStrategy().ExecuteAsync(...)`; clear the change tracker on retry.
-- [x] **B2 — Tenant data leak** (confirmed). The idempotency key in `CreateShipmentCommandHandler` has no tenant in it: tenant B reusing A's key got A's shipment and buyer email. Put `TenantId` in the cache key.
+- [x] **B1** — Outbox publishes inside the EF execution strategy.
+- [x] **B2** — Idempotency key scoped by tenant.
+- [x] **B3** — Courier updates may skip forward over missed steps (manual API stays strict). A status is recorded only after it is published, so failed publishes are retried.
+- [x] **B4** — Token issuer and metadata address configured separately, so containers accept tokens issued for the public Keycloak URL. *Not yet run in Docker.*
+- [x] **B5** — Tracking number owned by another tenant returns 409; bad paging returns 400; constraint names aligned and startup migration back on. Any user in a tenant can cancel: intentional since `bff37a0`, left as is.
+- [x] **B6** — Consumers retry 5 times, then dead-letter (`notification.failed`, `webhook.failed`, `tracking.failed`, `carrier.status.failed`). Replays do not duplicate tracking records or webhook deliveries. A Kafka outage no longer uses up outbox attempts.
+- [x] **B7** — Unsigned carrier webhooks rejected outside Development; webhook targets on private networks blocked; rate limit per IP (the gateway does not validate tokens, so a tenant claim could be faked) and applied to `/v1/track`; compose gateway routes added. *Rate limit and compose routes not yet run.*
+- [x] Integration test: API → outbox → Kafka → consumer → shipment.
+- [x] `TrackingControllerTests` re-enabled.
 
-### 2. Lost updates
-- [ ] **B3 — Parcels stick forever** (confirmed), two causes:
-  - Polling misses `OutForDelivery`, `ShipmentService` rejects `InTransit → Delivered`, but `TrackedShipment` is already inactive. Decide how courier observations may skip intermediate states.
-  - `CarrierObservationApplier` changes the status before publishing, and `CarrierPollingService` saves even when the publish failed, so the update is never retried.
-- [ ] **B6 — Failed Kafka messages are skipped** (read). After an exception the consumers move on, and the next commit passes the failed offset. Affects all four consumers. Add bounded retry, then publish to `notification.failed` / `webhook.failed` (neither is ever written to today). Make handlers safe to replay.
-
-### 3. Docker and security
-- [ ] **B4 — Login fails in Docker** (HTTPS error confirmed). Production requires an HTTPS Keycloak authority, but `shipment-api` falls back to `http://localhost:8180` and `webhook-worker` gets `http://keycloak:8080`. Also check that the token issuer matches the authority.
-- [ ] **B7 — Security and Docker gaps** (read):
-  - `CarrierWebhooksController` accepts unverified calls when no secret is set; reject outside Development.
-  - `UnitOfWork` prints tracked entities, including buyer emails, to the console; remove.
-  - Rate limit is global; partition by tenant/IP and cover `/v1/track`.
-  - Compose gateway only overrides `shipment-cluster`; add `webhook-cluster` and `tracking-cluster`.
-  - Webhook `TargetUrl` accepts any absolute URL, including internal addresses (SSRF).
-
-### 4. Smaller API bugs
-- [ ] **B5** — (confirmed) any user in a tenant can cancel another user's shipment (`RequestingUserId` is never checked); a tracking number owned by another tenant returns 500 instead of 409; `MigrateAsync` throws on model drift because `ShipmentDbContextFactory` lacks `UseSnakeCaseNamingConvention()` (key/constraint names only). Fix the factory, add a migration, then settle the commented-out startup migration.
-- [ ] `GET /v1/shipments` does not validate `page` / `pageSize` (read).
-
-### 5. Prove it
-- [ ] Integration test following a shipment through outbox → Kafka → consumer.
-- [ ] Re-enable `TrackingControllerTests`.
+### Still to prove
+- [ ] Run the whole Docker stack: log in through Keycloak, create a shipment through the gateway, follow it to a webhook delivery.
 - [ ] Take a Pathao sandbox parcel from creation to delivered.
-
-**Needs from Mahir:** Docker Desktop running for the Kafka and integration tests.
 
 ---
 
 ## Pathao
 
-Adapter, token refresh, status mapping, polling and webhook endpoint are built and unit tested. Not proven end to end: B3 can still strand parcels. Before going live:
+Adapter, token refresh, status mapping, polling and webhook endpoint are built and unit tested. Not proven end to end. Before going live:
 - [ ] Check the `X-Pathao-Signature` header name against Pathao's merchant docs.
 - [ ] Set `PATHAO_WEBHOOK_SECRET`.
 - [ ] Add production credentials and set `POLLING_ENABLED=true`.
@@ -144,12 +129,12 @@ Adapter, token refresh, status mapping, polling and webhook endpoint are built a
 
 ## Housekeeping
 
-- [ ] Merge `docs/manual-testing` (3 commits: code tour, manual testing guide, Scalar URL fix).
-- [ ] **Vulnerable packages** — `Microsoft.OpenApi` 2.0.0, `SSH.NET` 2025.1.0 (via Testcontainers), `System.Security.Cryptography.Pkcs` 10.0.0 (NotificationService).
-- [ ] Redundant package refs (NU1510): `Microsoft.Extensions.Hosting` in Tracking and Webhook workers, `Microsoft.Extensions.Http` in Webhook worker.
+- [x] Merge `docs/manual-testing`.
+- [x] Vulnerable packages updated.
+- [x] Redundant package refs removed.
 - [ ] Secrets — `appsettings*.json` are tracked with local dev passwords; move to env vars or user-secrets.
 - [ ] OTel exporter is console only; wire OTLP → Jaeger/Tempo.
 - [ ] Prune stale remote branches.
 - **Decision kept:** last-known status lives in the `tracked_shipments` table rather than Redis (plan §3.4). Revisit only if poll volume makes the DB read hurt.
 
-Done since the last update: CI merged and green, README and `.env.example` written, `develop` merged to `main`, `.env` present locally.
+Done since the last update: CI merged and green, README and `.env.example` written, `develop` merged to `main`.

@@ -190,8 +190,8 @@ Collapsing them into one would have caused an infinite loop: the poller publishe
 consumes and applies, which publishes the same event, which the poller's service consumes...
 
 The courier's claim goes through `UpdateShipmentStatusCommandHandler` — the same handler an API
-call uses. A courier claiming a brand-new parcel is `Delivered` gets rejected exactly as a
-client would be.
+call uses. The one difference is that a courier may skip forward over steps we never
+saw (`Created → Delivered`), because polling can miss them. A client may not.
 
 **Note that rejections are logged, never thrown.** A Kafka consumer that throws on a message it
 can never process will retry it forever and block every message behind it on that partition.

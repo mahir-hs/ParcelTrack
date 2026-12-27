@@ -29,6 +29,7 @@ src/
   Shared/
     ParcelTrack.Shared.Common/
     ParcelTrack.Shared.Contracts/           # Shared event contracts (cross-service)
+    ParcelTrack.Shared.Messaging/           # KafkaConsumerLoop (retry, then dead-letter), used by all four consumers
 tests/
   ShipmentService/
     ParcelTrack.ShipmentService.UnitTests/
@@ -45,7 +46,7 @@ tests/
 
 - **Clean Architecture**: Domain → Application → Infrastructure → API. Dependencies only point inward.
 - **CQRS (no MediatR)**: Commands and Queries in `Application/Commands/` and `Application/Queries/`. Handlers in `Application/Handler/`, registered as Scoped in `DependencyInjection.cs`, injected directly into controllers.
-- **Outbox Pattern**: Handlers call `IEventProducer` → `OutboxEventProducer` writes to `OutboxMessages` table. `OutboxProcessor` background service reads and publishes to Kafka. `IKafkaProducer` is live (registered as Singleton in `MessagingExtensions`) — the Kafka profile must be up or publishing retries until `OutboxMessage.MaxAttempts` (5), then dead-letters.
+- **Outbox Pattern**: Handlers call `IEventProducer` → `OutboxEventProducer` writes to `OutboxMessages` table. `OutboxProcessor` background service reads and publishes to Kafka. `IKafkaProducer` is live (registered as Singleton in `MessagingExtensions`) — while Kafka is down, messages wait without using up attempts; any other failure dead-letters after `OutboxMessage.MaxAttempts` (5).
 - **Multi-tenancy**: `ITenantContext` resolves `TenantId` and `UserId` from JWT claims (`tenantId` claim + `NameIdentifier`). Global query filter on `Shipment` scopes all EF queries to the current tenant — active in `ShipmentDbContext`. WebhookDispatchService has its own `ITenantContext`/`TenantContext` pair.
 - **DI conventions**: Each layer has its own `DependencyInjection.cs` with an extension method. `Program.cs` is clean — calls `AddApplication()`, `AddInfrastructure()`, `AddApiServices()`, then `UseApiPipelineAsync()`.
 
@@ -133,7 +134,7 @@ dotnet test tests/NotificationService/ParcelTrack.NotificationService.UnitTests
 dotnet test tests/TrackingService/ParcelTrack.TrackingService.UnitTests
 dotnet test tests/WebhookDispatchService/ParcelTrack.WebhookDispatchService.UnitTests
 
-# Integration tests — requires running PostgreSQL with parceltrack_shipment
+# Integration tests — requires Docker (Testcontainers starts PostgreSQL and Kafka)
 dotnet test tests/ShipmentService/ParcelTrack.ShipmentService.IntegrationTests
 ```
 
@@ -144,6 +145,8 @@ dotnet test tests/ShipmentService/ParcelTrack.ShipmentService.IntegrationTests
 - `Shipment` is created via `Shipment.Create(...)` factory — never via constructor.
 - Status transitions are enforced by `AllowedTransitions` state machine in the entity. Never set `Status` directly.
 - `MaxDeliveryAttempts = 3` — `OutForDelivery` transitions increment `DeliveryAttempts`; exceeding the max throws `MaxDeliveryAttemptsExceededException`.
+- Courier updates go through `ApplyCarrierStatus`, which may skip forward over missed steps (e.g. `Created → Delivered`); the manual API stays strict.
+- Any user in a tenant may cancel its shipments (intentional, `bff37a0`).
 - Terminal states: `Delivered`, `Cancelled` — no further transitions allowed.
 - Domain exceptions all inherit `DomainException` (not `Exception`).
 - `BuyerEmail` is nullable — B2B tenants may omit it.
@@ -156,12 +159,12 @@ dotnet test tests/ShipmentService/ParcelTrack.ShipmentService.IntegrationTests
 - Entity configs live in `Infrastructure/Persistence/Configurations/` as `IEntityTypeConfiguration<T>`.
 - Each new service follows the same 4-layer structure (Domain / Application / Infrastructure / API or Worker).
 - `[Authorize]` and `ITenantContext` are active (`ShipmentsController`, `WebhooksController`). Requests need a Keycloak JWT carrying a `tenantId` claim.
-- Startup auto-migration is commented out in `WebApplicationExtensions.UseApiPipelineAsync` for ShipmentService — run `dotnet ef database update` manually. Tracking and Webhook workers still call `MigrateAsync()` on startup.
+- ShipmentService, Tracking and Webhook workers all call `MigrateAsync()` on startup.
 - Commit style: Conventional Commits — `feat:`, `fix:`, `chore:`, `refactor:`, `update:`.
 - Never commit real secrets. Note: `appsettings.json` and `appsettings.Development.json` **are currently tracked in git** and contain local dev credentials (`Password=admin`) — fine for localhost, must be replaced with env vars/secret store before any deployment.
 
 ## Active Work
 
-Branch: `develop` (level with `origin/main`). All five services are built but **not proven end to end**. Resume from the ordered "Fix plan" in `PROJECT_TRACKER.md` (B1 and B2 fixed 2026-12-27; next is B3).
+Branch: `fix/outbox-and-idempotency-tenant` holds the finished fix plan (B1–B7), to be merged into `develop`. The full Docker stack has **not** been run end to end since. See `PROJECT_TRACKER.md`.
 
 Build requires the **.NET 10 SDK** (10.0.400 installed); the solution file is `ParcelTrack.slnx`. Note: the Bash tool's environment resolves `dotnet` to SDK 8.0.415 and cannot parse `.slnx` — **run `dotnet build`/`dotnet test` through PowerShell**.
