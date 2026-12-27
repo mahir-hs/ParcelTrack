@@ -256,7 +256,7 @@ Only *changes* are published. A courier answers with the same status on nearly e
 | Gateway | YARP |
 | Mapping | Mapster |
 | Email | MailKit |
-| Docs | Scalar (`/scalar`) |
+| Docs | Scalar (served at `/`) |
 | Logging | Serilog (structured) |
 | Tracing | OpenTelemetry |
 | Tests | xUnit, NSubstitute, Testcontainers |
@@ -343,7 +343,7 @@ dotnet run --project src/Services/WebhookDispatchService/ParcelTrack.WebhookDisp
 |---|---|
 | Gateway | `http://localhost:8080` |
 | ShipmentService | `http://localhost:5068` |
-| API docs (Scalar) | `http://localhost:5068/scalar` |
+| API docs (Scalar) | `http://localhost:5068/` |
 | WebhookDispatchService | `http://localhost:5070` |
 | Health checks | `/health` on each |
 
@@ -481,6 +481,10 @@ dotnet test tests/ShipmentService/ParcelTrack.ShipmentService.IntegrationTests
 | NotificationService.UnitTests | 17 | Both event handlers, templating |
 | TrackingService.UnitTests | 109 | Records, handlers, Pathao adapter/token/status mapping, polling + webhook ingest |
 | ShipmentService.IntegrationTests | 8 | Full HTTP → DB round trips against real Postgres |
+
+**Understanding the code:** [`docs/CODE-TOUR.md`](docs/CODE-TOUR.md) is a guided reading order through the codebase — eight sittings, each explaining what a piece does and why it is built that way.
+
+**Testing it by hand:** [`docs/MANUAL-TESTING.md`](docs/MANUAL-TESTING.md) walks the full loop end to end — create a shipment, play the courier against the webhook endpoint, and watch the observation travel through Kafka, get validated by the state machine, and come back out as an email. It includes the cases that should *fail*: impossible transitions, repeated statuses, and cross-tenant access.
 
 **Integration tests never mock the database.** They run against a real PostgreSQL container — an in-memory provider would not catch the query filters and constraints they exist to verify.
 
