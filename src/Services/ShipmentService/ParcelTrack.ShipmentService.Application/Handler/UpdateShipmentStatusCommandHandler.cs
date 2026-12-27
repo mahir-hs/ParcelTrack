@@ -30,7 +30,10 @@ public class UpdateShipmentStatusCommandHandler(
         var previousStatus = shipment.Status;
 
         // 2. Delegate to domain — state machine + max attempt rule live here
-        shipment.UpdateStatus(command.NewStatus, command.Description, command.Location);
+        if (command.ReportedByCarrier)
+            shipment.ApplyCarrierStatus(command.NewStatus, command.Description, command.Location);
+        else
+            shipment.UpdateStatus(command.NewStatus, command.Description, command.Location);
 
         // 3. Publish event — Notification + Webhook Dispatch services consume this
         await _eventProducer.PublishAsync(

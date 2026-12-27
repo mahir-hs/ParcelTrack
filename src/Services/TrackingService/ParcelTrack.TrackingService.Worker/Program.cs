@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using ParcelTrack.Shared.Messaging;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -40,6 +42,8 @@ builder.Services.AddScoped<ShipmentStatusChangedHandler>();
 builder.Services.AddControllers();
 
 // Consumes shipment events, polls couriers for status the couriers never pushed.
+builder.Services.AddSingleton<IDeadLetterPublisher>(sp => new KafkaDeadLetterPublisher(
+    sp.GetRequiredService<IOptions<KafkaSettings>>().Value.BootstrapServers));
 builder.Services.AddHostedService<Worker>();
 builder.Services.AddHostedService<CarrierPollingWorker>();
 

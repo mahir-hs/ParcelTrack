@@ -79,7 +79,8 @@ namespace ParcelTrack.ShipmentService.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id")
+                        .HasName("pk_shipments");
 
                     b.HasIndex("TenantId")
                         .HasDatabaseName("ix_shipments_tenant_id");
@@ -123,7 +124,8 @@ namespace ParcelTrack.ShipmentService.Infrastructure.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("status");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id")
+                        .HasName("pk_shipment_events");
 
                     b.HasIndex("ShipmentId")
                         .HasDatabaseName("ix_shipment_events_shipment_id");
@@ -173,7 +175,8 @@ namespace ParcelTrack.ShipmentService.Infrastructure.Migrations
                         .HasColumnType("character varying(300)")
                         .HasColumnName("type");
 
-                    b.HasKey("Id");
+                    b.HasKey("Id")
+                        .HasName("pk_outbox_messages");
 
                     b.HasIndex("ProcessedAt")
                         .HasDatabaseName("ix_outbox_messages_processed_at");
@@ -187,7 +190,8 @@ namespace ParcelTrack.ShipmentService.Infrastructure.Migrations
                         .WithMany("Events")
                         .HasForeignKey("ShipmentId")
                         .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .IsRequired()
+                        .HasConstraintName("fk_shipment_events_shipments_shipment_id");
                 });
 
             modelBuilder.Entity("ParcelTrack.ShipmentService.Domain.Entities.Shipment", b =>

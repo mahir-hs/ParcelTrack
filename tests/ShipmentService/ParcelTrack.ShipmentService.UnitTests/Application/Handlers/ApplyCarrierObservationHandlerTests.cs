@@ -83,7 +83,6 @@ public sealed class ApplyCarrierObservationHandlerTests
     [Fact]
     public async Task HandleAsync_ShouldSaveOnApply()
     {
-        // OutForDelivery → Delivered; InTransit → Delivered is not a legal transition.
         var shipment = ShipmentFactory.WithStatus(ShipmentStatus.OutForDelivery);
         SetupShipment(shipment);
 
@@ -109,18 +108,50 @@ public sealed class ApplyCarrierObservationHandlerTests
 
     // ── The domain still rules ──────────────────────────────────
 
-    [Fact]
-    public async Task HandleAsync_ShouldRejectImpossibleTransition()
+    [Theory]
+    [InlineData(ShipmentStatus.Created, ShipmentStatus.OutForDelivery)]
+    [InlineData(ShipmentStatus.Created, ShipmentStatus.Delivered)]
+    [InlineData(ShipmentStatus.InTransit, ShipmentStatus.Delivered)]
+    public async Task HandleAsync_ShouldSkipForwardOverStepsPollingMissed(ShipmentStatus from, ShipmentStatus to)
     {
-        // A courier claiming a brand-new parcel is delivered does not make it so.
-        var shipment = ShipmentFactory.WithStatus(ShipmentStatus.Created);
+        var shipment = ShipmentFactory.WithStatus(from);
         SetupShipment(shipment);
+
+        var result = await CreateHandler().HandleAsync(Observation(shipment.Id, to.ToString()));
+
+        result.Should().Be(CarrierObservationResult.Applied);
+        shipment.Status.Should().Be(to);
+        shipment.DeliveryAttempts.Should().Be(1, "the unseen delivery attempt still happened");
+    }
+
+    [Fact]
+    public async Task HandleAsync_ShouldAcceptDeliveryAfterMaxFailedAttempts()
+    {
+        var shipment = ShipmentFactory.WithStatus(ShipmentStatus.InTransit);
+        SetupShipment(shipment);
+        for (var i = 0; i < 3; i++)
+        {
+            shipment.UpdateStatus(ShipmentStatus.OutForDelivery, "attempt", null);
+            shipment.UpdateStatus(ShipmentStatus.Failed, "missed", null);
+        }
 
         var result = await CreateHandler().HandleAsync(
             Observation(shipment.Id, nameof(ShipmentStatus.Delivered)));
 
+        result.Should().Be(CarrierObservationResult.Applied);
+    }
+
+    [Fact]
+    public async Task HandleAsync_ShouldRejectMovingBackwards()
+    {
+        var shipment = ShipmentFactory.WithStatus(ShipmentStatus.OutForDelivery);
+        SetupShipment(shipment);
+
+        var result = await CreateHandler().HandleAsync(
+            Observation(shipment.Id, nameof(ShipmentStatus.InTransit)));
+
         result.Should().Be(CarrierObservationResult.Rejected);
-        shipment.Status.Should().Be(ShipmentStatus.Created);
+        shipment.Status.Should().Be(ShipmentStatus.OutForDelivery);
     }
 
     [Fact]
@@ -152,11 +183,11 @@ public sealed class ApplyCarrierObservationHandlerTests
     [Fact]
     public async Task HandleAsync_ShouldNotPublishWhenRejected()
     {
-        var shipment = ShipmentFactory.WithStatus(ShipmentStatus.Created);
+        var shipment = ShipmentFactory.WithStatus(ShipmentStatus.OutForDelivery);
         SetupShipment(shipment);
 
         await CreateHandler().HandleAsync(
-            Observation(shipment.Id, nameof(ShipmentStatus.Delivered)));
+            Observation(shipment.Id, nameof(ShipmentStatus.InTransit)));
 
         _producerMock.Verify(p => p.PublishAsync(
             It.IsAny<string>(),

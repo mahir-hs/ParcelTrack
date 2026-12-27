@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\..\Shared\ParcelTrack.Shared.Messaging\ParcelTrack.Shared.Messaging.csproj" />
     <ProjectReference Include="..\ParcelTrack.ShipmentService.Application\ParcelTrack.ShipmentService.Application.csproj" />
     <ProjectReference Include="..\ParcelTrack.ShipmentService.Domain\ParcelTrack.ShipmentService.Domain.csproj" />
   </ItemGroup>

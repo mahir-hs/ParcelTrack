@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ParcelTrack.ShipmentService.Infrastructure.Interfaces;
+using ParcelTrack.ShipmentService.Infrastructure.Messaging;
 using ParcelTrack.ShipmentService.Infrastructure.Persistence;
 using ParcelTrack.ShipmentService.Infrastructure.Persistence.Outbox;
 
@@ -123,6 +124,13 @@ public sealed class OutboxProcessor : BackgroundService
                         cancellationToken);
 
                     message.MarkProcessed();
+                }
+                catch (BrokerUnavailableException ex)
+                {
+                    // An outage must not use up MaxAttempts, or every pending event would be
+                    // dead-lettered. Keep what was published and try the rest next cycle.
+                    _logger.LogWarning(ex, "Kafka is unavailable; outbox publishing will resume next cycle");
+                    break;
                 }
                 catch (Exception ex)
                 {

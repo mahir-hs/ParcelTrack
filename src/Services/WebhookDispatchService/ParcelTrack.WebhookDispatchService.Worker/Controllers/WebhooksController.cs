@@ -11,7 +11,8 @@ namespace ParcelTrack.WebhookDispatchService.Worker.Controllers;
 [Route("v1/webhooks")]
 public sealed class WebhooksController(
     IWebhookSubscriptionRepository repository,
-    ITenantContext tenantContext) : ControllerBase
+    ITenantContext tenantContext,
+    IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
     [ProducesResponseType(typeof(IReadOnlyList<WebhookSubscriptionDto>), StatusCodes.Status200OK)]
@@ -28,8 +29,10 @@ public sealed class WebhooksController(
         [FromBody] CreateWebhookSubscriptionRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.TargetUrl) || !Uri.TryCreate(request.TargetUrl, UriKind.Absolute, out _))
-            return BadRequest("TargetUrl must be a valid absolute URL.");
+        if (!WebhookTargetGuard.IsAllowedUrl(
+                request.TargetUrl,
+                configuration.GetValue<bool>(WebhookTargetGuard.AllowPrivateNetworksKey)))
+            return BadRequest("TargetUrl must be an absolute http(s) URL on a public host.");
 
         var subscription = WebhookSubscription.Create(
             tenantContext.TenantId,

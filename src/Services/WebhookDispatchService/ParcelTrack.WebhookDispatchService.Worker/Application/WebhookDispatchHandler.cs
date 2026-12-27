@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using ParcelTrack.Shared.Contracts;
 using ParcelTrack.Shared.Contracts.Events;
+using ParcelTrack.Shared.Messaging;
 using ParcelTrack.WebhookDispatchService.Worker.Domain;
 using ParcelTrack.WebhookDispatchService.Worker.Infrastructure;
 
@@ -14,6 +15,7 @@ public sealed class WebhookDispatchHandler(
     IWebhookSubscriptionRepository subscriptions,
     IWebhookDeliveryRepository deliveries,
     IHttpClientFactory httpClientFactory,
+    IDeadLetterPublisher deadLetters,
     ILogger<WebhookDispatchHandler> logger)
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -32,13 +34,22 @@ public sealed class WebhookDispatchHandler(
 
         foreach (var subscription in activeSubscriptions)
         {
-            await DispatchAsync(subscription, payload, cancellationToken);
+            await DispatchAsync(subscription, @event.TrackingNumber, payload, cancellationToken);
         }
     }
 
-    private async Task DispatchAsync(WebhookSubscription subscription, string payload, CancellationToken cancellationToken)
+    private async Task DispatchAsync(
+        WebhookSubscription subscription, string key, string payload, CancellationToken cancellationToken)
     {
         var delivery = WebhookDelivery.Create(subscription.Id, "shipment.status.changed", payload);
+
+        // A replayed event has the same delivery id: do not call a receiver that was already served
+        if (await deliveries.ExistsAsync(delivery.Id, cancellationToken))
+        {
+            logger.LogInformation("Webhook delivery {DeliveryId} was already completed", delivery.Id);
+            return;
+        }
+
         await deliveries.AddAsync(delivery, cancellationToken);
 
         var client = httpClientFactory.CreateClient("webhook");
@@ -77,7 +88,7 @@ public sealed class WebhookDispatchHandler(
                     "Webhook attempt {Attempt} failed for subscription {SubscriptionId} — HTTP {Status}",
                     attempt + 1, subscription.Id, (int)response.StatusCode);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 delivery.RecordFailure(null, ex.Message);
                 logger.LogWarning(ex,
@@ -89,11 +100,24 @@ public sealed class WebhookDispatchHandler(
                 await Task.Delay(TimeSpan.FromSeconds(Math.Pow(2, attempt)), cancellationToken); // exponential backoff
         }
 
-        await deliveries.SaveChangesAsync(cancellationToken);
-
         logger.LogError(
             "Webhook delivery exhausted after {Max} attempts for subscription {SubscriptionId} — publishing to {Topic}",
             WebhookDelivery.MaxAttempts, subscription.Id, Topics.WebhookFailed);
+
+        // Before the save: if publishing fails, the event is retried instead of being lost
+        await deadLetters.PublishAsync(new DeadLetter(
+            Topics.WebhookFailed,
+            key,
+            payload,
+            Topics.ShipmentStatusChanged,
+            delivery.ErrorMessage ?? "Delivery failed",
+            new Dictionary<string, string>
+            {
+                ["subscription-id"] = subscription.Id.ToString(),
+                ["delivery-id"] = delivery.Id.ToString()
+            }), cancellationToken);
+
+        await deliveries.SaveChangesAsync(cancellationToken);
     }
 
     private static string ComputeSignature(string payload, string secret)

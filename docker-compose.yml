@@ -116,6 +116,8 @@ services:
       kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic carrier.status.observed  --partitions 3 --replication-factor 1
       kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic notification.failed     --partitions 1 --replication-factor 1
       kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic webhook.failed          --partitions 1 --replication-factor 1
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic tracking.failed         --partitions 1 --replication-factor 1
+      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic carrier.status.failed   --partitions 1 --replication-factor 1
       echo 'Topics created:'
       kafka-topics --bootstrap-server kafka:29092 --list
       "
@@ -140,15 +142,19 @@ services:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN_USER}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
       KC_HTTP_PORT: 8080
+      # Tokens always carry the public URL as issuer, whichever address the caller used
+      KC_HOSTNAME_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      KC_HEALTH_ENABLED: "true"
       JAVA_OPTS_APPEND: "-Xmx512m -Xms256m"
     ports:
       - "8180:8080"
     volumes:
-      - ./keycloak/parceltrack-realm.json:/opt/keycloak/data/import/parceltrack-realm.json:ro
+      - ./Keycloak/parceltrack-realm.json:/opt/keycloak/data/import/parceltrack-realm.json:ro
     networks:
       - parceltrack-net
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready || exit 1"]
+      # The image has no curl
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
       interval: 20s
       timeout: 10s
       retries: 10
@@ -174,8 +180,12 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       # Override YARP cluster address to reach shipment-api inside Docker
       ReverseProxy__Clusters__shipment-cluster__Destinations__shipment-api__Address: http://shipment-api:8080
+      ReverseProxy__Clusters__webhook-cluster__Destinations__webhook-api__Address: http://webhook-worker:8080
+      ReverseProxy__Clusters__tracking-cluster__Destinations__tracking-worker__Address: http://tracking-worker:8080
     depends_on:
       - shipment-api
+      - webhook-worker
+      - tracking-worker
     networks:
       - parceltrack-net
 
@@ -195,6 +205,10 @@ services:
       ConnectionStrings__ShipmentDb: "Host=host.docker.internal;Port=5432;Database=parceltrack_shipment;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       ConnectionStrings__Redis: "redis:6379,password=${REDIS_PASSWORD}"
       Kafka__BootstrapServers: kafka:29092
+      Keycloak__Authority: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/parceltrack
+      Keycloak__MetadataAddress: http://keycloak:8080/realms/parceltrack/.well-known/openid-configuration
+      Keycloak__RequireHttpsMetadata: "false" # internal Docker network only
+      Keycloak__Audience: parceltrack-api
     depends_on:
       redis:
         condition: service_healthy
@@ -216,7 +230,7 @@ services:
       DOTNET_ENVIRONMENT: Production
       Kafka__BootstrapServers: kafka:29092
       # SMTP — override via .env or environment-specific secrets
-      Smtp__Host: ${SMTP_HOST:-localhost}
+      Smtp__Host: ${SMTP_HOST:-}
       Smtp__Port: ${SMTP_PORT:-587}
       Smtp__Username: ${SMTP_USERNAME:-}
       Smtp__Password: ${SMTP_PASSWORD:-}
@@ -271,7 +285,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__WebhookDb: "Host=host.docker.internal;Port=5432;Database=parceltrack_webhook;Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}"
       Kafka__BootstrapServers: kafka:29092
-      Keycloak__Authority: http://keycloak:8080/realms/parceltrack
+      Keycloak__Authority: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}/realms/parceltrack
+      Keycloak__MetadataAddress: http://keycloak:8080/realms/parceltrack/.well-known/openid-configuration
+      Keycloak__RequireHttpsMetadata: "false" # internal Docker network only
       Keycloak__Audience: parceltrack-api
     depends_on:
       kafka:

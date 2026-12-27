@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using ParcelTrack.Shared.Messaging;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using OpenTelemetry.Resources;
@@ -30,7 +32,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     {
         options.Authority = builder.Configuration["Keycloak:Authority"];
         options.Audience = builder.Configuration["Keycloak:Audience"];
-        options.RequireHttpsMetadata = !builder.Environment.IsDevelopment();
+        // Authority is the public URL and must equal the token's issuer. In Docker that URL is not
+        // reachable from inside the network, so MetadataAddress can point at the internal one.
+        var metadataAddress = builder.Configuration["Keycloak:MetadataAddress"];
+        if (!string.IsNullOrWhiteSpace(metadataAddress))
+            options.MetadataAddress = metadataAddress;
+        options.TokenValidationParameters.ValidIssuer = builder.Configuration["Keycloak:Authority"];
+        options.RequireHttpsMetadata = builder.Configuration.GetValue("Keycloak:RequireHttpsMetadata", !builder.Environment.IsDevelopment());
     });
 
 builder.Services.AddAuthorization();
@@ -55,9 +63,13 @@ builder.Services.AddScoped<WebhookDispatchHandler>();
 
 builder.Services.AddHttpClient("webhook", client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(30);
-});
+    client.Timeout = TimeSpan.FromSeconds(10);
+})
+.ConfigurePrimaryHttpMessageHandler(() => WebhookTargetGuard.CreateHandler(
+    builder.Configuration.GetValue<bool>(WebhookTargetGuard.AllowPrivateNetworksKey)));
 
+builder.Services.AddSingleton<IDeadLetterPublisher>(sp => new KafkaDeadLetterPublisher(
+    sp.GetRequiredService<IOptions<KafkaSettings>>().Value.BootstrapServers));
 builder.Services.AddHostedService<Worker>();
 
 var app = builder.Build();

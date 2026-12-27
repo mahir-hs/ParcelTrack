@@ -22,6 +22,7 @@ namespace ParcelTrack.TrackingService.Worker.Controllers;
 public sealed class CarrierWebhooksController(
     CarrierWebhookService webhookService,
     IOptions<CarrierWebhookSettings> settings,
+    IHostEnvironment environment,
     ILogger<CarrierWebhooksController> logger) : ControllerBase
 {
     private readonly CarrierWebhookSettings _settings = settings.Value;
@@ -61,13 +62,19 @@ public sealed class CarrierWebhooksController(
     /// <summary>
     /// Compares the courier's secret header in constant time.
     ///
-    /// When no secret is configured the check is skipped, which keeps local development
-    /// workable — production must set one, or anyone who learns the URL can post fake statuses.
+    /// When no secret is configured, calls are accepted in Development only. Anywhere else they
+    /// are rejected, or anyone who learns the URL could post fake statuses.
     /// </summary>
     private bool IsAuthorised(string? expectedSecret)
     {
         if (string.IsNullOrWhiteSpace(expectedSecret))
         {
+            if (!environment.IsDevelopment())
+            {
+                logger.LogError("No webhook secret configured; rejecting carrier callback");
+                return false;
+            }
+
             logger.LogWarning(
                 "No webhook secret configured — accepting unverified carrier callbacks. Do not run like this in production.");
             return true;

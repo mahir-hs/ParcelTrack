@@ -5,6 +5,7 @@ using ParcelTrack.NotificationService.Application.Handlers;
 using ParcelTrack.NotificationService.Worker.Settings;
 using ParcelTrack.Shared.Contracts;
 using ParcelTrack.Shared.Contracts.Events;
+using ParcelTrack.Shared.Messaging;
 
 namespace ParcelTrack.NotificationService.Worker;
 
@@ -16,6 +17,7 @@ public sealed class Worker(
     ShipmentCreatedHandler createdHandler,
     ShipmentStatusChangedHandler statusChangedHandler,
     IOptions<KafkaSettings> kafkaOptions,
+    IDeadLetterPublisher deadLetters,
     ILogger<Worker> logger) : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -41,34 +43,8 @@ public sealed class Worker(
 
         logger.LogInformation("NotificationService Kafka consumer started");
 
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                var result = consumer.Consume(stoppingToken);
-
-                if (result?.Message?.Value is null)
-                    continue;
-
-                await ProcessMessageAsync(result.Topic, result.Message.Value, stoppingToken);
-
-                consumer.Commit(result);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (ConsumeException ex)
-            {
-                logger.LogError(ex, "Kafka consume error: {Reason}", ex.Error.Reason);
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Unexpected error processing Kafka message");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-            }
-        }
+        await KafkaConsumerLoop.RunAsync(
+            consumer, (result, ct) => ProcessMessageAsync(result.Topic, result.Message.Value, ct), deadLetters, Topics.NotificationFailed, logger, stoppingToken);
 
         consumer.Close();
         logger.LogInformation("NotificationService Kafka consumer stopped");

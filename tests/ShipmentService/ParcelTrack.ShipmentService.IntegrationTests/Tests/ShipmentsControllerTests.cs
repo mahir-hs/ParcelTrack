@@ -1,8 +1,5 @@
 ﻿using FluentAssertions;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using ParcelTrack.ShipmentService.Application.DTOs;
-using ParcelTrack.ShipmentService.Infrastructure.Persistence;
 using ParcelTrack.ShipmentService.IntegrationTests.Auth;
 using ParcelTrack.ShipmentService.IntegrationTests.Collections;
 using ParcelTrack.ShipmentService.IntegrationTests.Fixtures;
@@ -20,12 +17,6 @@ public sealed class ShipmentsControllerTests
     public ShipmentsControllerTests(PostgresContainerFixture postgres)
     {
         var factory = new ShipmentServiceFactory(postgres.ConnectionString);
-        // ── Debug — remove once migrations are confirmed working ──────────────
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ShipmentDbContext>();
-        Console.WriteLine($"TEST DB:      {db.Database.GetConnectionString()}");
-        Console.WriteLine($"CONTAINER DB: {postgres.ConnectionString}");
-        // ─────────────────────────────────────────────────────────────────────
         _client = factory.CreateClient();
     }
 
@@ -108,6 +99,33 @@ public sealed class ShipmentsControllerTests
         var response = await _client.PostAsJsonAsync("/v1/shipments", request, TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task CreateShipment_TrackingNumberOfOtherTenant_Returns409()
+    {
+        var created = await CreateShipmentAsync(TestClaimsFactory.DefaultClaims());
+
+        var response = await _client
+            .WithClaims(TestClaimsFactory.AlternateClaims())
+            .PostAsJsonAsync("/v1/shipments", new { created!.TrackingNumber, CarrierType = "Steadfast" },
+                TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Theory]
+    [InlineData("page=0")]
+    [InlineData("pageSize=0")]
+    [InlineData("pageSize=101")]
+    [InlineData("page=2147483647&pageSize=100")]
+    public async Task GetShipments_InvalidPaging_Returns400(string query)
+    {
+        var response = await _client
+            .WithClaims(TestClaimsFactory.DefaultClaims())
+            .GetAsync($"/v1/shipments?{query}", TestContext.Current.CancellationToken);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────

@@ -3,6 +3,8 @@ WORKDIR /repo
 
 COPY src/Shared/ParcelTrack.Shared.Contracts/ParcelTrack.Shared.Contracts.csproj \
      src/Shared/ParcelTrack.Shared.Contracts/
+COPY src/Shared/ParcelTrack.Shared.Messaging/ParcelTrack.Shared.Messaging.csproj \
+     src/Shared/ParcelTrack.Shared.Messaging/
 COPY src/Services/WebhookDispatchService/ParcelTrack.WebhookDispatchService.Worker/ParcelTrack.WebhookDispatchService.Worker.csproj \
      src/Services/WebhookDispatchService/ParcelTrack.WebhookDispatchService.Worker/
 RUN dotnet restore src/Services/WebhookDispatchService/ParcelTrack.WebhookDispatchService.Worker/ParcelTrack.WebhookDispatchService.Worker.csproj

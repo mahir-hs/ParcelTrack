@@ -15,7 +15,7 @@ namespace ParcelTrack.ShipmentService.IntegrationTests.Fixtures;
 /// Customises the test host:
 ///   - Swaps the real DbContext connection string for the Testcontainers one
 ///   - Replaces Keycloak JWT auth with TestAuthHandler
-///   - Runs EF migrations so the schema is ready before tests execute
+/// The API applies its EF migrations on startup, so the schema is ready before tests execute.
 /// </summary>
 public sealed class ShipmentServiceFactory : WebApplicationFactory<Program>
 {
@@ -45,16 +45,6 @@ public sealed class ShipmentServiceFactory : WebApplicationFactory<Program>
                 .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
                     TestAuthHandler.SchemeName, _ => { });
         });
-    }
-    protected override IHost CreateHost(IHostBuilder builder)
-    {
-        var host = base.CreateHost(builder);
-
-        using var scope = host.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ShipmentDbContext>();
-        db.Database.EnsureCreated();
-
-        return host;
     }
 }
 

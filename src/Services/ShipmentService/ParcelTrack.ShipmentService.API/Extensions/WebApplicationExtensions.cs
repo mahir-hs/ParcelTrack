@@ -7,23 +7,22 @@ namespace ParcelTrack.ShipmentService.API.Extensions;
 public static class WebApplicationExtensions
 {
     /// <summary>
-    /// Configures the middleware pipeline and runs dev-only setup (docs + migrations).
+    /// Applies pending migrations, then configures the middleware pipeline.
     /// Returns a Task because MigrateAsync is async — called directly from Program.cs
     /// to keep the top-level statements clean.
     /// </summary>
     public static async Task UseApiPipelineAsync(this WebApplication app)
     {
-        // Must be first — wraps everything below
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ShipmentDbContext>().Database.MigrateAsync();
+        }
+
         app.UseMiddleware<ExceptionHandlingMiddleware>();
 
         if (app.Environment.IsDevelopment())
         {
             app.MapApiDocumentation();
-
-            // Auto-apply pending migrations on startup in dev — avoids manual dotnet ef database update
-            //await using var scope = app.Services.CreateAsyncScope();
-            //var db = scope.ServiceProvider.GetRequiredService<ShipmentDbContext>();
-            //await db.Database.MigrateAsync();
         }
 
         app.UseAuthentication();

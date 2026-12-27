@@ -9,6 +9,9 @@ public sealed class TrackingRepository(TrackingDbContext context) : ITrackingRep
 {
     public async Task AddAsync(TrackingRecord record, CancellationToken cancellationToken = default)
     {
+        if (await context.TrackingRecords.AnyAsync(r => r.Id == record.Id, cancellationToken))
+            return;
+
         await context.TrackingRecords.AddAsync(record, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
     }

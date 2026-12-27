@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ParcelTrack.Shared.Contracts;
 using ParcelTrack.Shared.Contracts.Events;
+using ParcelTrack.Shared.Messaging;
 using ParcelTrack.ShipmentService.Application.Handler;
 using ParcelTrack.ShipmentService.Application.Interfaces;
 
@@ -30,6 +31,7 @@ namespace ParcelTrack.ShipmentService.Infrastructure.BackgroundServices;
 public sealed class CarrierObservationConsumer(
     IServiceScopeFactory scopeFactory,
     IConfiguration configuration,
+    IDeadLetterPublisher deadLetters,
     ILogger<CarrierObservationConsumer> logger) : BackgroundService
 {
     private const string ConsumerGroup = "shipment-service-carrier-observations";
@@ -55,28 +57,8 @@ public sealed class CarrierObservationConsumer(
         // Consume blocks, so the loop is pushed off the startup path to let the host finish booting.
         await Task.Yield();
 
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                var result = consumer.Consume(stoppingToken);
-                if (result?.Message?.Value is null)
-                    continue;
-
-                await ProcessAsync(result.Message.Value, stoppingToken);
-                consumer.Commit(result);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                // Back off briefly rather than spinning on a broker that is unreachable.
-                logger.LogError(ex, "Error consuming carrier observation");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-            }
-        }
+        await KafkaConsumerLoop.RunAsync(
+            consumer, (result, ct) => ProcessAsync(result.Message.Value, ct), deadLetters, Topics.CarrierStatusFailed, logger, stoppingToken);
 
         consumer.Close();
         logger.LogInformation("Carrier observation consumer stopped");

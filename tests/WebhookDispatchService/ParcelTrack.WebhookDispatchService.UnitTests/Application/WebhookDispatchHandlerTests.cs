@@ -3,7 +3,9 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
 using Moq.Protected;
+using ParcelTrack.Shared.Contracts;
 using ParcelTrack.Shared.Contracts.Events;
+using ParcelTrack.Shared.Messaging;
 using ParcelTrack.WebhookDispatchService.Worker.Application;
 using ParcelTrack.WebhookDispatchService.Worker.Domain;
 using ParcelTrack.WebhookDispatchService.Worker.Infrastructure;
@@ -15,6 +17,7 @@ public sealed class WebhookDispatchHandlerTests
     private readonly Mock<IWebhookSubscriptionRepository> _subscriptionsMock;
     private readonly Mock<IWebhookDeliveryRepository> _deliveriesMock;
     private readonly Mock<HttpMessageHandler> _httpHandlerMock;
+    private readonly Mock<IDeadLetterPublisher> _deadLettersMock = new();
     private readonly WebhookDispatchHandler _handler;
 
     public WebhookDispatchHandlerTests()
@@ -41,6 +44,7 @@ public sealed class WebhookDispatchHandlerTests
             _subscriptionsMock.Object,
             _deliveriesMock.Object,
             httpClientFactoryMock.Object,
+            _deadLettersMock.Object,
             Mock.Of<ILogger<WebhookDispatchHandler>>());
     }
 
@@ -169,6 +173,43 @@ public sealed class WebhookDispatchHandlerTests
             ItExpr.Is<HttpRequestMessage>(r =>
                 r.Headers.GetValues("X-ParcelTrack-Signature").First().StartsWith("sha256=")),
             ItExpr.IsAny<CancellationToken>());
+    }
+
+    // ── Failure and replay ────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task HandleAsync_WhenAttemptsAreExhausted_ShouldDeadLetter()
+    {
+        SetupSubscriptions(BuildSubscription());
+        SetupHttpResponse(HttpStatusCode.InternalServerError);
+
+        await _handler.HandleAsync(BuildEvent());
+
+        _deadLettersMock.Verify(d => d.PublishAsync(
+            It.Is<DeadLetter>(l => l.Topic == Topics.WebhookFailed && l.Error == "HTTP 500"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleAsync_WhenEventIsReplayed_ShouldNotCallReceiverAgain()
+    {
+        SetupSubscriptions(BuildSubscription());
+        SetupHttpResponse(HttpStatusCode.OK);
+        var saved = new HashSet<Guid>();
+        _deliveriesMock
+            .Setup(d => d.AddAsync(It.IsAny<WebhookDelivery>(), It.IsAny<CancellationToken>()))
+            .Callback((WebhookDelivery d, CancellationToken _) => saved.Add(d.Id))
+            .Returns(Task.CompletedTask);
+        _deliveriesMock
+            .Setup(d => d.ExistsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid id, CancellationToken _) => saved.Contains(id));
+        var @event = BuildEvent();
+
+        await _handler.HandleAsync(@event);
+        await _handler.HandleAsync(@event);
+
+        _httpHandlerMock.Protected().Verify(
+            "SendAsync", Times.Once(), ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>());
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

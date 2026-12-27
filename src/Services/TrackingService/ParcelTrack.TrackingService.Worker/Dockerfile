@@ -3,6 +3,8 @@ WORKDIR /repo
 
 COPY src/Shared/ParcelTrack.Shared.Contracts/ParcelTrack.Shared.Contracts.csproj \
      src/Shared/ParcelTrack.Shared.Contracts/
+COPY src/Shared/ParcelTrack.Shared.Messaging/ParcelTrack.Shared.Messaging.csproj \
+     src/Shared/ParcelTrack.Shared.Messaging/
 COPY src/Services/TrackingService/ParcelTrack.TrackingService.Domain/ParcelTrack.TrackingService.Domain.csproj \
      src/Services/TrackingService/ParcelTrack.TrackingService.Domain/
 COPY src/Services/TrackingService/ParcelTrack.TrackingService.Application/ParcelTrack.TrackingService.Application.csproj \

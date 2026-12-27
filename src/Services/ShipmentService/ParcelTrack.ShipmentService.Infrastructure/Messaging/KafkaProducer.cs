@@ -32,7 +32,10 @@ public sealed class KafkaProducer : IKafkaProducer, IDisposable
             EnableIdempotence = true,
 
             MessageSendMaxRetries = 3,
-            RetryBackoffMs = 1000
+            RetryBackoffMs = 1000,
+
+            // OutboxProcessor holds a DB transaction while waiting, so do not wait the default 5 minutes
+            MessageTimeoutMs = 30_000
         };
 
         _producer = new ProducerBuilder<string, string>(config).Build();
@@ -56,7 +59,19 @@ public sealed class KafkaProducer : IKafkaProducer, IDisposable
             }
         };
 
-        var result = await _producer.ProduceAsync(topic, message, cancellationToken);
+        DeliveryResult<string, string> result;
+        try
+        {
+            result = await _producer.ProduceAsync(topic, message, cancellationToken);
+        }
+        catch (ProduceException<string, string> ex) when (ex.Error.Code
+            is ErrorCode.Local_MsgTimedOut
+            or ErrorCode.Local_TimedOut
+            or ErrorCode.Local_Transport
+            or ErrorCode.Local_AllBrokersDown)
+        {
+            throw new BrokerUnavailableException($"Kafka is unavailable: {ex.Error.Reason}", ex);
+        }
 
         _logger.LogInformation(
             "Published {EventType} to {Topic} [partition {Partition}, offset {Offset}]",

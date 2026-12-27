@@ -44,7 +44,8 @@ public sealed class ApplyCarrierObservationHandler(
             TenantId = @event.TenantId,
             NewStatus = newStatus,
             Description = @event.Description,
-            Location = @event.Location ?? string.Empty
+            Location = @event.Location ?? string.Empty,
+            ReportedByCarrier = true
         };
 
         try

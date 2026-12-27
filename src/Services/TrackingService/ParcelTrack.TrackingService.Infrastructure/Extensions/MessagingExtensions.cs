@@ -30,7 +30,8 @@ public static class MessagingExtensions
                 Acks = Acks.All,
                 EnableIdempotence = true,
                 MessageSendMaxRetries = 3,
-                LingerMs = 5
+                LingerMs = 5,
+                MessageTimeoutMs = 30_000
             };
 
             return new ProducerBuilder<string, string>(config).Build();

@@ -18,7 +18,8 @@ public sealed class ShipmentDbContextFactory : IDesignTimeDbContextFactory<Shipm
 
         optionsBuilder.UseNpgsql(
             "Host=localhost;Port=5432;Database=parceltrack_shipment;Username=postgres;Password=admin",
-            npgsql => npgsql.MigrationsAssembly(typeof(ShipmentDbContext).Assembly.FullName));
+            npgsql => npgsql.MigrationsAssembly(typeof(ShipmentDbContext).Assembly.FullName))
+            .UseSnakeCaseNamingConvention();
 
         return new ShipmentDbContext(optionsBuilder.Options, new DesignTimeTenantContext());
     }

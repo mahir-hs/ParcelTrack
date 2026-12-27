@@ -10,6 +10,6 @@ public sealed class CarrierWebhookSettings
     /// </summary>
     public const string SecretHeaderName = "X-Pathao-Signature";
 
-    /// <summary>Shared secret agreed with Pathao when registering the webhook. Empty disables the check.</summary>
+    /// <summary>Shared secret agreed with Pathao when registering the webhook. Without it, calls are accepted only in Development.</summary>
     public string? PathaoSecret { get; set; }
 }

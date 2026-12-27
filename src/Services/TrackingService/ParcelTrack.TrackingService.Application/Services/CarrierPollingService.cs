@@ -74,12 +74,14 @@ public sealed class CarrierPollingService(
             }
             catch (CarrierApiException ex)
             {
+                shipment.RecordPollAttempt(timeProvider.GetUtcNow().UtcDateTime);
                 logger.LogWarning(ex,
                     "Skipping {TrackingNumber} this cycle — {Carrier} did not answer",
                     shipment.TrackingNumber, carrier);
             }
             catch (Exception ex)
             {
+                shipment.RecordPollAttempt(timeProvider.GetUtcNow().UtcDateTime);
                 logger.LogError(ex,
                     "Unexpected failure polling {TrackingNumber}", shipment.TrackingNumber);
             }

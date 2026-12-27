@@ -32,8 +32,9 @@ public sealed class CarrierObservationApplier(
     {
         var previousStatus = shipment.LastKnownStatus;
 
-        if (!shipment.TryRecordObservedStatus(observation.Status, observedAt))
+        if (!shipment.IsNewStatus(observation.Status))
         {
+            shipment.TryRecordObservedStatus(observation.Status, observedAt);
             logger.LogDebug(
                 "No change for {TrackingNumber} — still {Status}",
                 shipment.TrackingNumber, previousStatus);
@@ -43,6 +44,9 @@ public sealed class CarrierObservationApplier(
         await publisher.PublishObservationAsync(
             BuildEvent(shipment, observation),
             cancellationToken);
+
+        // Only after the publish succeeded: if it throws, the next poll still sees a change and retries
+        shipment.TryRecordObservedStatus(observation.Status, observedAt);
 
         logger.LogInformation(
             "{TrackingNumber}: {Previous} → {New} (from {Carrier})",

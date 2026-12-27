@@ -104,4 +104,36 @@ public sealed class Shipment
 
     public bool IsTerminal =>
         Status is ShipmentStatus.Delivered or ShipmentStatus.Cancelled;
+
+    // Extra forward moves a courier may report. Couriers are polled, so a parcel can pass
+    // through a step between two polls; rejecting the later status would strand it forever.
+    private static readonly Dictionary<ShipmentStatus, ShipmentStatus[]> CarrierSkips = new()
+    {
+        { ShipmentStatus.Created,   [ShipmentStatus.OutForDelivery, ShipmentStatus.Failed, ShipmentStatus.Delivered] },
+        { ShipmentStatus.InTransit, [ShipmentStatus.Delivered] },
+        { ShipmentStatus.Failed,    [ShipmentStatus.Delivered] },
+    };
+
+    /// <summary>
+    /// Applies a status reported by the courier. Follows the normal state machine, but may also
+    /// skip forward over steps that were never observed. It never moves a parcel backwards.
+    /// </summary>
+    public void ApplyCarrierStatus(ShipmentStatus newStatus, string description, string? location)
+    {
+        if (IsTerminal
+            || !CarrierSkips.TryGetValue(Status, out var skips)
+            || !skips.Contains(newStatus))
+        {
+            UpdateStatus(newStatus, description, location);
+            return;
+        }
+
+        // Either status implies a delivery attempt we did not see. Not capped: it already happened.
+        if (newStatus is ShipmentStatus.OutForDelivery or ShipmentStatus.Delivered)
+            DeliveryAttempts++;
+
+        _events.Add(new ShipmentEvent(Id, newStatus, description, location ?? string.Empty));
+        Status = newStatus;
+        UpdatedAt = DateTime.UtcNow;
+    }
 }

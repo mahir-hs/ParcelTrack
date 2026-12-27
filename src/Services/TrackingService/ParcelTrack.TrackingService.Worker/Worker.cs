@@ -3,6 +3,7 @@ using Confluent.Kafka;
 using Microsoft.Extensions.Options;
 using ParcelTrack.Shared.Contracts;
 using ParcelTrack.Shared.Contracts.Events;
+using ParcelTrack.Shared.Messaging;
 using ParcelTrack.TrackingService.Application.Handlers;
 using ParcelTrack.TrackingService.Worker.Settings;
 
@@ -11,6 +12,7 @@ namespace ParcelTrack.TrackingService.Worker;
 public sealed class Worker(
     IServiceScopeFactory scopeFactory,
     IOptions<KafkaSettings> kafkaOptions,
+    IDeadLetterPublisher deadLetters,
     ILogger<Worker> logger) : BackgroundService
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -30,27 +32,18 @@ public sealed class Worker(
 
         logger.LogInformation("TrackingService Kafka consumer started");
 
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                var result = consumer.Consume(stoppingToken);
-                if (result?.Message?.Value is null) continue;
-
-                await using var scope = scopeFactory.CreateAsyncScope();
-                await ProcessAsync(scope, result.Topic, result.Message.Value, stoppingToken);
-                consumer.Commit(result);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error processing Kafka message");
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
-            }
-        }
+        await KafkaConsumerLoop.RunAsync(
+            consumer, HandleAsync, deadLetters, Topics.TrackingFailed, logger, stoppingToken);
 
         consumer.Close();
         logger.LogInformation("TrackingService Kafka consumer stopped");
+    }
+
+    private async Task HandleAsync(ConsumeResult<string, string> result, CancellationToken cancellationToken)
+    {
+        // A fresh scope per attempt, so a retry never reuses a DbContext that failed to save
+        await using var scope = scopeFactory.CreateAsyncScope();
+        await ProcessAsync(scope, result.Topic, result.Message.Value, cancellationToken);
     }
 
     private async Task ProcessAsync(IServiceScope scope, string topic, string payload, CancellationToken cancellationToken)

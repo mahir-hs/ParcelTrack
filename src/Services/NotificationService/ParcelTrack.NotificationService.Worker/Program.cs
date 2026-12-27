@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Options;
+using ParcelTrack.Shared.Messaging;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using ParcelTrack.NotificationService.Application.Handlers;
@@ -29,10 +31,16 @@ builder.Services.Configure<KafkaSettings>(
 builder.Services.Configure<SmtpSettings>(
     builder.Configuration.GetSection("Smtp"));
 
-builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
+// Without an SMTP host, emails are written to the log instead of failing every message
+if (string.IsNullOrWhiteSpace(builder.Configuration["Smtp:Host"]))
+    builder.Services.AddSingleton<INotificationSender, LogNotificationSender>();
+else
+    builder.Services.AddSingleton<INotificationSender, SmtpNotificationSender>();
 builder.Services.AddSingleton<ShipmentCreatedHandler>();
 builder.Services.AddSingleton<ShipmentStatusChangedHandler>();
 
+builder.Services.AddSingleton<IDeadLetterPublisher>(sp => new KafkaDeadLetterPublisher(
+    sp.GetRequiredService<IOptions<KafkaSettings>>().Value.BootstrapServers));
 builder.Services.AddHostedService<Worker>();
 
 var host = builder.Build();

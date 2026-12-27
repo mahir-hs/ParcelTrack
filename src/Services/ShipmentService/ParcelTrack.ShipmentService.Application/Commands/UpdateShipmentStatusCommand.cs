@@ -9,4 +9,7 @@ public sealed record UpdateShipmentStatusCommand
     public ShipmentStatus NewStatus { get; init; }
     public string Description { get; init; } = string.Empty;
     public string Location { get; init; } = string.Empty;
+
+    /// <summary>True when a courier reported this status, which allows skipping unobserved steps.</summary>
+    public bool ReportedByCarrier { get; init; }
 }

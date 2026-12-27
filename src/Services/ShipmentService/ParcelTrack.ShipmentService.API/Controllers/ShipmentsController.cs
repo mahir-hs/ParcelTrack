@@ -101,6 +101,12 @@ public class ShipmentsController : ControllerBase
         [FromQuery] ShipmentStatus? status = null,
         CancellationToken cancellationToken = default)
     {
+        if (page < 1 || pageSize is < 1 or > 100)
+            return BadRequest("page must be at least 1 and pageSize between 1 and 100.");
+
+        if (page > int.MaxValue / pageSize)
+            return BadRequest("page is too large.");
+
         var query = new GetShipmentsQuery
         {
             Page = page,

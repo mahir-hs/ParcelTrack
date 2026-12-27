@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace ParcelTrack.WebhookDispatchService.Worker.Domain;
 
 public sealed class WebhookDelivery
@@ -19,7 +22,9 @@ public sealed class WebhookDelivery
 
     public static WebhookDelivery Create(Guid subscriptionId, string eventType, string payload) => new()
     {
-        Id = Guid.NewGuid(),
+        // Derived from its content, so a redelivered event maps to the same delivery
+        Id = new Guid(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{subscriptionId:N}|{eventType}|{payload}")).AsSpan(0, 16)),
         SubscriptionId = subscriptionId,
         EventType = eventType,
         Payload = payload,
@@ -40,7 +45,7 @@ public sealed class WebhookDelivery
     {
         AttemptCount++;
         ResponseStatusCode = statusCode;
-        ErrorMessage = error;
+        ErrorMessage = error.Length > 1000 ? error[..1000] : error;
     }
 
     public bool IsExhausted => AttemptCount >= MaxAttempts && !IsSuccessful;

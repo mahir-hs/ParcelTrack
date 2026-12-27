@@ -43,10 +43,27 @@ public sealed class SmtpNotificationSender(
 
         using var client = new SmtpClient();
 
-        await client.ConnectAsync(_settings.Host, _settings.Port, SecureSocketOptions.StartTls, cancellationToken);
-        await client.AuthenticateAsync(_settings.Username, _settings.Password, cancellationToken);
+        // Local test servers (MailHog, Mailpit) have no login and no TLS; real ones must offer STARTTLS
+        var hasLogin = !string.IsNullOrWhiteSpace(_settings.Username);
+        await client.ConnectAsync(
+            _settings.Host,
+            _settings.Port,
+            hasLogin ? SecureSocketOptions.StartTls : SecureSocketOptions.StartTlsWhenAvailable,
+            cancellationToken);
+
+        if (hasLogin)
+            await client.AuthenticateAsync(_settings.Username, _settings.Password, cancellationToken);
         await client.SendAsync(message, cancellationToken);
-        await client.DisconnectAsync(quit: true, cancellationToken);
+
+        try
+        {
+            await client.DisconnectAsync(quit: true, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // The email is already accepted; failing here would make the consumer send it again
+            logger.LogDebug(ex, "SMTP disconnect failed after sending");
+        }
 
         logger.LogInformation(
             "Sent {Type} email for {TrackingNumber} to {Email}",

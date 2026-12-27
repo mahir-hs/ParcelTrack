@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace ParcelTrack.TrackingService.Domain.Entities;
 
 public sealed class TrackingRecord
@@ -24,7 +27,9 @@ public sealed class TrackingRecord
         DateTime occurredAt,
         string? location = null) => new()
     {
-        Id = Guid.NewGuid(),
+        // Derived from the event, so a redelivered Kafka message maps to the same row
+        Id = new Guid(SHA256.HashData(
+            Encoding.UTF8.GetBytes($"{shipmentId:N}|{status}|{occurredAt:O}")).AsSpan(0, 16)),
         ShipmentId = shipmentId,
         TrackingNumber = trackingNumber,
         Status = status,

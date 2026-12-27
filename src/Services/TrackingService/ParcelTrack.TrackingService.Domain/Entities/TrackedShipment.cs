@@ -75,8 +75,7 @@ public sealed class TrackedShipment
         LastPolledAt = observedAt;
         UpdatedAt = observedAt;
 
-        // An unmapped courier status is not evidence of a change — never act on it.
-        if (observed is CarrierStatus.Unknown || observed == LastKnownStatus)
+        if (!IsNewStatus(observed))
             return false;
 
         LastKnownStatus = observed;
@@ -86,6 +85,16 @@ public sealed class TrackedShipment
 
         return true;
     }
+
+    /// <summary>
+    /// True when the observed status is worth publishing. An unmapped courier status is not
+    /// evidence of a change, so it never counts.
+    /// </summary>
+    public bool IsNewStatus(CarrierStatus observed) =>
+        observed is not CarrierStatus.Unknown && observed != LastKnownStatus;
+
+    /// <summary>Records that the courier was asked, whatever the outcome, to keep polling fair.</summary>
+    public void RecordPollAttempt(DateTime attemptedAt) => LastPolledAt = attemptedAt;
 
     /// <summary>Stops polling this shipment — used when ShipmentService reports a terminal state first.</summary>
     public void Deactivate(DateTime deactivatedAt)

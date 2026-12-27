@@ -17,4 +17,6 @@ public static class Topics
     public const string CarrierStatusObserved = "carrier.status.observed";
     public const string NotificationFailed = "notification.failed";
     public const string WebhookFailed = "webhook.failed";
+    public const string TrackingFailed = "tracking.failed";
+    public const string CarrierStatusFailed = "carrier.status.failed";
 }
