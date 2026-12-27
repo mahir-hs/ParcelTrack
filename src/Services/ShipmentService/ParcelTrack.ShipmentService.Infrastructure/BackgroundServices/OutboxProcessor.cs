@@ -66,6 +66,23 @@ public sealed class OutboxProcessor : BackgroundService
         var dbContext = scope.ServiceProvider.GetRequiredService<ShipmentDbContext>();
         var kafkaProducer = scope.ServiceProvider.GetRequiredService<IKafkaProducer>();
 
+        // EnableRetryOnFailure rejects user-started transactions unless the whole unit of work
+        // runs inside the execution strategy, so it can be replayed after a transient DB failure.
+        // A replay can publish a message twice: delivery is at-least-once.
+        var strategy = dbContext.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(
+            ct => ProcessBatchInTransactionAsync(dbContext, kafkaProducer, ct),
+            cancellationToken);
+    }
+
+    private async Task ProcessBatchInTransactionAsync(
+        ShipmentDbContext dbContext,
+        IKafkaProducer kafkaProducer,
+        CancellationToken cancellationToken)
+    {
+        // Drop state left over from a failed attempt so the retry re-reads the rows
+        dbContext.ChangeTracker.Clear();
+
         // Transaction is required for FOR UPDATE SKIP LOCKED
         // The lock is held until the transaction commits or rolls back
         await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);

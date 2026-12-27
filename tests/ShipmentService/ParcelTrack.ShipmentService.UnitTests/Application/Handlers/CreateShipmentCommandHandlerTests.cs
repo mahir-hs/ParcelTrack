@@ -1,6 +1,7 @@
 ﻿using FluentAssertions;
 using Moq;
 using ParcelTrack.ShipmentService.Application.Commands;
+using ParcelTrack.ShipmentService.Application.DTOs;
 using ParcelTrack.ShipmentService.Application.Handler;
 using ParcelTrack.ShipmentService.Application.Interfaces;
 using ParcelTrack.ShipmentService.Domain.Entities;
@@ -102,7 +103,54 @@ public sealed class CreateShipmentCommandHandlerTests
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task Handle_SameIdempotencyKey_SameTenant_ReturnsOriginalShipment()
+    {
+        SetupMocks();
+        SetupIdempotencyStore();
+        var command = BuildCommand() with { IdempotencyKey = "key-1" };
+
+        var first = await _handler.Handle(command, CancellationToken.None);
+        var replay = await _handler.Handle(command, CancellationToken.None);
+
+        replay.Id.Should().Be(first.Id);
+        _repoMock.Verify(
+            r => r.AddAsync(It.IsAny<Shipment>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_SameIdempotencyKey_DifferentTenant_DoesNotReturnOtherTenantsShipment()
+    {
+        SetupMocks();
+        SetupIdempotencyStore();
+        var tenantA = BuildCommand() with { IdempotencyKey = "key-1", BuyerEmail = "a@example.com" };
+        var tenantB = BuildCommand() with { IdempotencyKey = "key-1", BuyerEmail = "b@example.com" };
+
+        var resultA = await _handler.Handle(tenantA, CancellationToken.None);
+        var resultB = await _handler.Handle(tenantB, CancellationToken.None);
+
+        resultB.Id.Should().NotBe(resultA.Id);
+        resultB.TenantId.Should().Be(tenantB.TenantId);
+        resultB.BuyerEmail.Should().Be("b@example.com");
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────
+
+    private void SetupIdempotencyStore()
+    {
+        var store = new Dictionary<string, ShipmentDto>();
+
+        _idempotencyMock
+            .Setup(i => i.GetAsync<ShipmentDto>(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string key, CancellationToken _) => store.GetValueOrDefault(key));
+
+        _idempotencyMock
+            .Setup(i => i.SetAsync(
+                It.IsAny<string>(), It.IsAny<ShipmentDto>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .Callback((string key, ShipmentDto value, TimeSpan _, CancellationToken _) => store[key] = value)
+            .Returns(Task.CompletedTask);
+    }
 
     private void SetupMocks()
     {

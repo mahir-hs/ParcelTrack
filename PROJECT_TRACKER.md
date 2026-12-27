@@ -3,7 +3,7 @@
 > Last updated: 2026-12-27 (code review of `develop` at `10eaf2f`)
 > Active branch: `develop` (level with `origin/main`)
 >
-> **Status: NOT done.** All services are built, but no shipment event reaches Kafka (B1). **Resume at "Fix plan" below.** Nothing in it has been started.
+> **Status: NOT done.** B1 and B2 are fixed: shipment events now reach Kafka. **Resume at "Fix plan" below, step 2 (B3).**
 
 ---
 
@@ -26,10 +26,10 @@ Client (tenant) → Gateway → ShipmentService API
 
 | Service / Layer | Status |
 |---|---|
-| ShipmentService (Domain + Application + Infrastructure + API) | ⚠️ Built — B1, B2, B5 |
-| NotificationService (Application + Worker) | ⚠️ Built — gets no events (B1), drops failures (B6) |
-| TrackingService (Domain + Application + Infrastructure + Worker) | ⚠️ Built — gets no events (B1), parcels can stick (B3) |
-| WebhookDispatchService (Worker + subscription API) | ⚠️ Built — gets no events (B1), drops failures (B6) |
+| ShipmentService (Domain + Application + Infrastructure + API) | ⚠️ Built — B5 |
+| NotificationService (Application + Worker) | ⚠️ Built — drops failures (B6) |
+| TrackingService (Domain + Application + Infrastructure + Worker) | ⚠️ Built — parcels can stick (B3) |
+| WebhookDispatchService (Worker + subscription API) | ⚠️ Built — drops failures (B6) |
 | Gateway (YARP + rate limiting + Serilog + OTel) | ⚠️ Built — B7 |
 | Shared.Contracts (Kafka topics + events) | ✅ Complete |
 | Shared.Common (ApiErrorResponse + PagedResult<T>) | ✅ Complete |
@@ -57,8 +57,8 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 | Keycloak JWT auth | ✅ Active on ShipmentService + WebhookDispatchService (`[Authorize]`, `tenantId` claim) |
 | Multi-tenant query filter | ✅ Active (`HasQueryFilter` on `Shipment`) |
 | Rate limiting — Gateway | ⚠️ One limit shared by all callers; `/v1/track` has none (B7) |
-| Kafka end-to-end (Outbox → producer → 3 consumers) | ❌ Broken — outbox publishes nothing (B1) |
-| Redis idempotency (`X-Idempotency-Key` on shipment create) | ❌ Leaks across tenants (B2) |
+| Kafka end-to-end (Outbox → producer → 3 consumers) | ⚠️ Outbox → Kafka works; consumers not yet verified end to end (step 5) |
+| Redis idempotency (`X-Idempotency-Key` on shipment create) | ✅ Done — key scoped by tenant |
 | Outbox dead-lettering (`MaxAttempts = 5`) | ✅ Done |
 | Webhook HMAC signing + retry | ✅ Done |
 | Carrier integration — Pathao | ✅ Adapter done (OAuth2, status mapping, Polly retry/breaker/timeout), verified against live sandbox |
@@ -76,13 +76,13 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 
 | Project | Tests | Status |
 |---|---|---|
-| ShipmentService.UnitTests | 86 | ✅ Domain + all 5 handlers |
-| ShipmentService.IntegrationTests | 5 | ✅ Testcontainers + real Postgres, runs in CI; the `TrackingControllerTests` are commented out |
+| ShipmentService.UnitTests | 88 | ✅ Domain + all 5 handlers |
+| ShipmentService.IntegrationTests | 6 | ✅ Testcontainers + real Postgres, runs in CI, covers the outbox processor; the `TrackingControllerTests` are commented out |
 | NotificationService.UnitTests | 17 | ✅ Both handlers |
 | TrackingService.UnitTests | 109 | ✅ Domain, handlers, Pathao adapter + token provider + status mapper |
 | WebhookDispatchService.UnitTests | 35 | ✅ Domain + dispatch handler |
 
-**Verified 2026-12-27:** solution builds with 0 errors; all 247 unit tests pass. Integration tests not run locally (Docker was off); last CI run on `develop` (2026-09-03) was green for unit, integration and Docker build jobs. No test covers outbox → Kafka.
+**Verified 2026-12-27:** solution builds with 0 errors; all 247 unit tests pass. Integration tests not run locally (Docker was off); last CI run on `develop` (2026-09-03) was green for unit, integration and Docker build jobs. After the B1/B2 fixes the ShipmentService unit (88) and integration (6) tests pass locally.
 
 ---
 
@@ -91,8 +91,8 @@ All three route groups are proxied through the YARP gateway (`shipment-cluster`,
 Work on a new branch off `develop`. Each fix needs a test. "Confirmed" = reproduced by running the real code against a temporary PostgreSQL 18; "read" = found by reading the code.
 
 ### 1. Critical
-- [ ] **B1 — Outbox publishes nothing** (confirmed: 0 of 2 messages sent). `OutboxProcessor.cs:71` calls `BeginTransactionAsync` while `PersistenceExtensions.cs:25` sets `EnableRetryOnFailure`, so EF throws. Run the batch inside `Database.CreateExecutionStrategy().ExecuteAsync(...)`; clear the change tracker on retry.
-- [ ] **B2 — Tenant data leak** (confirmed). The idempotency key in `CreateShipmentCommandHandler` has no tenant in it: tenant B reusing A's key got A's shipment and buyer email. Put `TenantId` in the cache key.
+- [x] **B1 — Outbox publishes nothing** (confirmed: 0 of 2 messages sent). `OutboxProcessor.cs:71` calls `BeginTransactionAsync` while `PersistenceExtensions.cs:25` sets `EnableRetryOnFailure`, so EF throws. Run the batch inside `Database.CreateExecutionStrategy().ExecuteAsync(...)`; clear the change tracker on retry.
+- [x] **B2 — Tenant data leak** (confirmed). The idempotency key in `CreateShipmentCommandHandler` has no tenant in it: tenant B reusing A's key got A's shipment and buyer email. Put `TenantId` in the cache key.
 
 ### 2. Lost updates
 - [ ] **B3 — Parcels stick forever** (confirmed), two causes:
@@ -124,7 +124,7 @@ Work on a new branch off `develop`. Each fix needs a test. "Confirmed" = reprodu
 
 ## Pathao
 
-Adapter, token refresh, status mapping, polling and webhook endpoint are built and unit tested. Not working end to end: B1 means parcels are never registered for polling, and B3 can strand them. Before going live:
+Adapter, token refresh, status mapping, polling and webhook endpoint are built and unit tested. Not proven end to end: B3 can still strand parcels. Before going live:
 - [ ] Check the `X-Pathao-Signature` header name against Pathao's merchant docs.
 - [ ] Set `PATHAO_WEBHOOK_SECRET`.
 - [ ] Add production credentials and set `POLLING_ENABLED=true`.

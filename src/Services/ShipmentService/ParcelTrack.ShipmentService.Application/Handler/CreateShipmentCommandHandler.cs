@@ -24,11 +24,15 @@ public sealed class CreateShipmentCommandHandler(
         CreateShipmentCommand command,
         CancellationToken cancellationToken = default)
     {
-        // 0. Idempotency — return cached result if this key was already processed
-        if (command.IdempotencyKey is not null)
+        // 0. Idempotency — return cached result if this tenant already processed this key.
+        // Keys are client-supplied, so without TenantId one tenant could read another's shipment.
+        var idempotencyKey = command.IdempotencyKey is null
+            ? null
+            : $"idempotency:create-shipment:{command.TenantId}:{command.IdempotencyKey}";
+
+        if (idempotencyKey is not null)
         {
-            var cached = await _idempotency.GetAsync<ShipmentDto>(
-                $"idempotency:create-shipment:{command.IdempotencyKey}", cancellationToken);
+            var cached = await _idempotency.GetAsync<ShipmentDto>(idempotencyKey, cancellationToken);
             if (cached is not null)
                 return cached;
         }
@@ -71,9 +75,9 @@ public sealed class CreateShipmentCommandHandler(
         // 5. Map to DTO and cache for idempotency (24 h TTL)
         var result = shipment.ToDto();
 
-        if (command.IdempotencyKey is not null)
+        if (idempotencyKey is not null)
             await _idempotency.SetAsync(
-                $"idempotency:create-shipment:{command.IdempotencyKey}",
+                idempotencyKey,
                 result,
                 TimeSpan.FromHours(24),
                 cancellationToken);
